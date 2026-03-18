@@ -13,18 +13,8 @@ class WorkoutTimer {
         this.timer = null;
         this.soundEnabled = true;
         this.voiceEnabled = true;
-
-        this.femaleVoice = null;
-        window.speechSynthesis.onvoiceschanged = () => {
-            const voices = window.speechSynthesis.getVoices();
-            this.femaleVoice = voices.find(v =>
-                v.lang.startsWith('en') &&
-                (v.name.includes('Samantha') ||
-                 v.name.includes('Zira') ||
-                 v.name.includes('Karen') ||
-                 v.name.includes('Google US English'))
-            ) || null;
-        };
+        this.voiceQueueId = 0;
+        this.currentVoiceAudio = null;
 
         this.halfwayAnnounced = false;
         this.lastTenAnnounced = false;
@@ -155,11 +145,11 @@ class WorkoutTimer {
         if (this.currentExerciseIndex === 0 && this.currentTime === 0 && !this.isResting) {
             this.currentTime = this.exercises[0].duration;
             const ex = this.exercises[0];
-            this.speak(`Starting DevStretch. Exercise 1: ${ex.name}. ${ex.description}`);
+            this.playVoice(`ex_start_${ex.number}`);
             this.setStatus(`Running: ${ex.name}`);
         } else {
             const ex = this.exercises[this.currentExerciseIndex];
-            this.speak(`Resuming. ${this.currentTime} seconds remaining.`);
+            this.playVoice(['static_resuming', `num_${this.currentTime}`, 'static_seconds_remaining']);
             this.setStatus(`Resumed: ${ex.name}`);
         }
 
@@ -177,7 +167,7 @@ class WorkoutTimer {
         this.startBtn.innerHTML = '<span class="btn-icon">▶</span><span>RESUME</span>';
         clearInterval(this.timer);
         this.playSound('pause');
-        this.speak('Paused.');
+        this.playVoice('static_paused');
         this.setStatus('PAUSED - click RESUME to continue');
         this.updateNavButtons();
     }
@@ -201,7 +191,7 @@ class WorkoutTimer {
         this.updateNavButtons();
         this.playSound('reset');
         this.setStatus('System reset. Ready to run.');
-        this.speak('Reset. Ready to start.');
+        this.playVoice('static_reset');
     }
 
     resetFlags() {
@@ -230,7 +220,7 @@ class WorkoutTimer {
             this.timer = setInterval(() => this.tick(), 1000);
         }
         const ex = this.exercises[index];
-        this.speak(`Exercise ${ex.number}: ${ex.name}.`);
+        this.playVoice(`ex_num_${ex.number}`);
         this.setStatus(`Jumped to: ${ex.name}`);
     }
 
@@ -250,19 +240,19 @@ class WorkoutTimer {
                 this.resetFlags();
                 const ex = this.exercises[this.currentExerciseIndex];
                 this.playSound('start');
-                this.speak(`Exercise ${ex.number}: ${ex.name}.`);
+                this.playVoice(`ex_num_${ex.number}`);
                 this.setStatus(`Running: ${ex.name}`);
             } else {
                 if (this.currentTime === this.restTime - 5 && !this.nextExAnnounced) {
                     const next = this.exercises[this.currentExerciseIndex + 1];
-                    if (next) { this.speak(`Next: ${next.name}.`); this.nextExAnnounced = true; }
+                    if (next) { this.playVoice(`ex_next_${next.number}`); this.nextExAnnounced = true; }
                 }
                 if (this.restTime > 15 && this.currentTime === 10 && !this.lastTenAnnounced) {
-                    this.speak('10 seconds. Get ready.'); this.lastTenAnnounced = true;
+                    this.playVoice('static_ten_ready'); this.lastTenAnnounced = true;
                 }
                 if (this.currentTime <= 3 && this.currentTime > 0) {
                     this.playSound('beep');
-                    if (this.voiceEnabled) this.speak(String(this.currentTime));
+                    if (this.voiceEnabled) this.playVoice(`num_${this.currentTime}`);
                 }
             }
         } else {
@@ -270,19 +260,19 @@ class WorkoutTimer {
             const half = Math.floor(ex.duration / 2);
 
             if (ex.duration > 20 && this.currentTime === half && !this.halfwayAnnounced) {
-                this.speak('Halfway there.'); this.halfwayAnnounced = true;
+                this.playVoice('static_halfway'); this.halfwayAnnounced = true;
             }
             if (ex.duration > 20 && this.currentTime === 10 && !this.lastTenAnnounced) {
-                this.speak('10 seconds left.'); this.lastTenAnnounced = true;
+                this.playVoice('static_ten_left'); this.lastTenAnnounced = true;
             }
             if (this.currentTime <= 3 && this.currentTime > 0) {
                 this.playSound('beep');
-                if (this.voiceEnabled) this.speak(String(this.currentTime));
+                if (this.voiceEnabled) this.playVoice(`num_${this.currentTime}`);
             }
 
             if (this.currentTime <= 0) {
                 this.playSound('complete');
-                this.speak('Exercise complete. Rest.');
+                this.playVoice('static_exercise_complete');
                 this.isResting = true;
                 this.currentTime = this.restTime;
                 this.resetFlags();
@@ -374,7 +364,7 @@ class WorkoutTimer {
         completionEl.style.display = 'block';
         this.progressText.textContent = this.buildProgressBar(100);
         this.playSound('complete');
-        this.speak('Workout complete. Excellent work, developer. Your body and your code are both in better shape now.');
+        this.playVoice('static_workout_complete');
         this.setStatus('COMPLETE - all exercises executed successfully');
         this.notifications.sendCustomNotification('DevStretch Complete! 🎉', `You finished all 11 exercises in ${mins}:${secs}. git push --body.`);
     }
@@ -384,14 +374,39 @@ class WorkoutTimer {
         try { this.sounds[type]?.play(); } catch (e) {}
     }
 
-    speak(text) {
+    async playVoice(keys) {
         if (!this.voiceEnabled) return;
-        window.speechSynthesis.cancel();
-        const u = new SpeechSynthesisUtterance(text);
-        u.lang = 'en-US';
-        u.rate = 0.95;
-        if (this.femaleVoice) u.voice = this.femaleVoice;
-        window.speechSynthesis.speak(u);
+        
+        const keysArray = Array.isArray(keys) ? keys : [keys];
+        
+        this.voiceQueueId++;
+        const currentQueueId = this.voiceQueueId;
+
+        if (this.currentVoiceAudio) {
+            this.currentVoiceAudio.pause();
+            this.currentVoiceAudio = null;
+        }
+
+        for (const key of keysArray) {
+            if (!this.voiceEnabled || this.voiceQueueId !== currentQueueId) break;
+            
+            await new Promise((resolve) => {
+                const audio = new Audio(`sounds/voice/${key}.mp3`);
+                this.currentVoiceAudio = audio;
+                
+                audio.onended = resolve;
+                audio.onerror = resolve; // Skip gracefully if missing
+                
+                audio.play().catch(e => {
+                    console.warn(`Voice playback failed for ${key}`, e);
+                    resolve();
+                });
+            });
+        }
+        
+        if (this.voiceQueueId === currentQueueId) {
+            this.currentVoiceAudio = null;
+        }
     }
 
     toggleSound() {
@@ -405,9 +420,13 @@ class WorkoutTimer {
         this.voiceToggle.textContent = this.voiceEnabled ? '🎤 VOX:ON' : '🔕 VOX:OFF';
         this.voiceToggle.classList.toggle('toggle-on', this.voiceEnabled);
         if (this.voiceEnabled) {
-            this.speak('Voice guidance enabled.');
+            this.playVoice('static_voice_enabled');
         } else {
-            window.speechSynthesis.cancel();
+            this.voiceQueueId++;
+            if (this.currentVoiceAudio) {
+                this.currentVoiceAudio.pause();
+                this.currentVoiceAudio = null;
+            }
         }
     }
 
