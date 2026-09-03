@@ -3,25 +3,41 @@ class NotificationManager {
         this.reminderInterval = null;
         this.intervalMinutes = 45;
         this.isActive = false;
-        this.permission = Notification.permission;
+        this.soundEnabled = true;
+        this.vibrationEnabled = true;
+        this.audioUnlocked = false;
+        this.alertSound = new Audio('sounds/beep-01a.wav');
+        this.completeSound = new Audio('sounds/button-2.wav');
+        this.vibrationPatterns = {
+            reminder: [180, 80, 180, 80, 260],
+            custom: [120, 70, 220],
+            complete: [120, 60, 120, 60, 320]
+        };
     }
 
     async requestPermission() {
-        if (!('Notification' in window)) {
-            console.warn('DevStretch: Notifications not supported.');
+        return this.unlockAudio();
+    }
+
+    async unlockAudio() {
+        if (this.audioUnlocked || !this.soundEnabled) return true;
+
+        try {
+            this.alertSound.muted = true;
+            await this.alertSound.play();
+            this.alertSound.pause();
+            this.alertSound.currentTime = 0;
+            this.alertSound.muted = false;
+            this.audioUnlocked = true;
+            return true;
+        } catch (e) {
+            console.warn('DevStretch: audio unlock failed:', e);
             return false;
         }
-        if (this.permission === 'granted') return true;
-        if (this.permission === 'denied') return false;
-
-        const result = await Notification.requestPermission();
-        this.permission = result;
-        return result === 'granted';
     }
 
     async startReminder(minutes = 45) {
-        const granted = await this.requestPermission();
-        if (!granted) return false;
+        await this.requestPermission();
 
         this.stopReminder();
         this.intervalMinutes = minutes;
@@ -42,20 +58,29 @@ class NotificationManager {
         this.isActive = false;
     }
 
-    async showViaServiceWorker(title, body, tag = 'devstretch-reminder') {
-        if ('serviceWorker' in navigator) {
-            const reg = await navigator.serviceWorker.ready;
-            await reg.showNotification(title, {
-                body,
-                icon: 'icons/icon-192x192.png',
-                badge: 'icons/icon-96x96.png',
-                tag,
-                renotify: true,
-                requireInteraction: false
-            });
-            return true;
+    vibrate(patternName = 'reminder') {
+        if (!this.vibrationEnabled || !('vibrate' in navigator)) return false;
+        return navigator.vibrate(this.vibrationPatterns[patternName] || this.vibrationPatterns.reminder);
+    }
+
+    playAlert(sound = this.alertSound) {
+        if (!this.soundEnabled) return;
+
+        try {
+            sound.currentTime = 0;
+            const playPromise = sound.play();
+            if (playPromise?.catch) {
+                playPromise.catch(e => console.warn('DevStretch alert sound error:', e));
+            }
+        } catch (e) {
+            console.warn('DevStretch alert sound error:', e);
         }
-        return false;
+    }
+
+    dispatchAlert(title, body, type = 'reminder') {
+        window.dispatchEvent(new CustomEvent('devstretch:alert', {
+            detail: { title, body, type }
+        }));
     }
 
     async sendStandUpNotification() {
@@ -69,34 +94,14 @@ class NotificationManager {
 
         const msg = messages[Math.floor(Math.random() * messages.length)];
 
-        const swUsed = await this.showViaServiceWorker(msg.title, msg.body, 'devstretch-reminder');
-        if (!swUsed) {
-            try {
-                new Notification(msg.title, {
-                    body: msg.body,
-                    icon: 'icons/icon-192x192.png',
-                    tag: 'devstretch-reminder',
-                    renotify: true
-                });
-            } catch (e) {
-                console.warn('DevStretch notification error:', e);
-            }
-        }
+        this.vibrate('reminder');
+        this.playAlert(this.alertSound);
+        this.dispatchAlert(msg.title, msg.body, 'reminder');
     }
 
     async sendCustomNotification(title, body) {
-        if (this.permission !== 'granted') return;
-        const swUsed = await this.showViaServiceWorker(title, body, 'devstretch-custom');
-        if (!swUsed) {
-            try {
-                new Notification(title, {
-                    body,
-                    icon: 'icons/icon-192x192.png',
-                    tag: 'devstretch-custom'
-                });
-            } catch (e) {
-                console.warn('DevStretch notification error:', e);
-            }
-        }
+        this.vibrate('complete');
+        this.playAlert(this.completeSound);
+        this.dispatchAlert(title, body, 'complete');
     }
 }

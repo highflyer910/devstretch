@@ -99,6 +99,12 @@ class WorkoutTimer {
                 this.setStatus(`Stand-up reminder updated: every ${mins} min`);
             }
         });
+
+        window.addEventListener('devstretch:alert', (e) => {
+            const { title, body, type } = e.detail || {};
+            if (title && body) this.setStatus(`${title} - ${body}`);
+            if (type === 'reminder') this.speak('Time for a DevStretch break.');
+        });
     }
 
     runBootSequence() {
@@ -394,10 +400,12 @@ class WorkoutTimer {
         window.speechSynthesis.speak(u);
     }
 
-    toggleSound() {
+    async toggleSound() {
         this.soundEnabled = !this.soundEnabled;
+        this.notifications.soundEnabled = this.soundEnabled;
         this.soundToggle.textContent = this.soundEnabled ? '🔊 SND:ON' : '🔇 SND:OFF';
         this.soundToggle.classList.toggle('toggle-on', this.soundEnabled);
+        if (this.soundEnabled) await this.notifications.unlockAudio();
     }
 
     toggleVoice() {
@@ -423,9 +431,10 @@ class WorkoutTimer {
             if (ok) {
                 this.notifToggle.textContent = '🔔 NOTIF:ON';
                 this.notifToggle.classList.add('toggle-on');
-                this.setStatus(`Stand-up reminder set: every ${mins} min`);
+                this.notifications.vibrate('custom');
+                this.setStatus(`Stand-up haptic + sound reminder set: every ${mins} min`);
             } else {
-                this.setStatus('ERROR: Notification permission denied.');
+                this.setStatus('ERROR: Could not start sound reminder.');
             }
         }
     }
